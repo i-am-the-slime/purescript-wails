@@ -1,6 +1,6 @@
 -- | Native desktop windows around web pages with Wails 3, for PureScript compiled to Go with Iris:
 -- | the application and its menu, its pages, windows that show them, events and calls between
--- | Go and the page, and the native folder picker.
+-- | Go and the page, the native folder picker, and native messages about problems.
 -- |
 -- |     main = do
 -- |       application <- newApplication (ApplicationName "Notes") (goHandler pages)
@@ -22,6 +22,8 @@ module Wails
   , Pixels(..)
   , Stylesheet(..)
   , FolderPrompt(..)
+  , ProblemTitle(..)
+  , ProblemDetail(..)
   , MenuLabel(..)
   , Shortcut(..)
   , Script(..)
@@ -51,6 +53,7 @@ module Wails
   , navigate
   , runScript
   , chooseFolder
+  , showProblem
   ) where
 
 import Prelude
@@ -113,6 +116,20 @@ newtype FolderPrompt = FolderPrompt String
 derive instance Newtype FolderPrompt _
 derive newtype instance Eq FolderPrompt
 derive newtype instance Show FolderPrompt
+
+-- | What went wrong, in a few words, `Couldn't open the folder`.
+newtype ProblemTitle = ProblemTitle String
+
+derive instance Newtype ProblemTitle _
+derive newtype instance Eq ProblemTitle
+derive newtype instance Show ProblemTitle
+
+-- | Why it went wrong, below the title.
+newtype ProblemDetail = ProblemDetail String
+
+derive instance Newtype ProblemDetail _
+derive newtype instance Eq ProblemDetail
+derive newtype instance Show ProblemDetail
 
 -- | A menu item's text, `Open…`.
 newtype MenuLabel = MenuLabel String
@@ -307,7 +324,8 @@ runScript window script = runScriptImpl window (un Script script)
 
 foreign import runScriptImpl :: Window -> String -> Effect Unit
 
--- | The native folder picker: the folder chosen, or `Nothing` when it was cancelled.
+-- | The native folder picker: the folder chosen, or `Nothing` when it was cancelled. It can be
+-- | shown before any window is open: the application keeps running while it is.
 chooseFolder :: Application -> FolderPrompt -> IO (Either GoError (Maybe FilePath))
 chooseFolder application prompt = IO (chooseFolderImpl Left (Right <<< chosen) application (un FolderPrompt prompt))
   where
@@ -316,6 +334,12 @@ chooseFolder application prompt = IO (chooseFolderImpl Left (Right <<< chosen) a
     folder -> Just (FilePath folder)
 
 foreign import chooseFolderImpl :: forall r. (GoError -> r) -> (String -> r) -> Application -> String -> Effect r
+
+-- | A native message that something went wrong, with an OK button; done once it was dismissed.
+showProblem :: Application -> ProblemTitle -> ProblemDetail -> IO Unit
+showProblem application title detail = IO (showProblemImpl application (un ProblemTitle title) (un ProblemDetail detail))
+
+foreign import showProblemImpl :: Application -> String -> String -> Effect Unit
 
 frame :: Int -> Int -> Int -> Int -> Frame
 frame x y width height = { x: Pixels x, y: Pixels y, width: Pixels width, height: Pixels height }

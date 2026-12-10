@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/i-am-the-slime/iris-go/aff"
@@ -18,6 +20,9 @@ type Application = *app
 type app struct {
 	wails        *application.App
 	fileCommands []fileCommand
+	// openWindows counts the windows openWindow opened and that aren't closed yet; when the
+	// last one closes, the application quits.
+	openWindows atomic.Int32
 }
 
 type fileCommand struct {
@@ -58,8 +63,11 @@ func NewApplicationImpl(name string, pages http.Handler) Application {
 	created := &app{wails: application.New(application.Options{
 		Name:   name,
 		Assets: application.AssetOptions{Handler: pages, DisableLogging: true},
+		// Not macOS's own "quit after the last window closed": to macOS a folder picker shown
+		// before any window is the last window, so picking a folder quit the application before
+		// it heard which. The application counts its own windows instead (openWindows).
 		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		RawMessageHandler: func(window application.Window, message string, _ *application.OriginInfo) {
 			if title, isTitle := strings.CutPrefix(message, titleMessage); isTitle {
@@ -146,7 +154,22 @@ func OpenWindowImpl(app Application, title string, url string, centered bool, x 
 			window.SetBounds(application.Rect{X: x, Y: y, Width: width, Height: height})
 		}
 	})
+	app.quitAfterLastClosed(window)
 	return window
+}
+
+// quitAfterLastClosed counts the window as open until it closes, and quits the application when
+// it was the last one. Dialogs aren't counted, so one shown without a window doesn't end it.
+func (application_ *app) quitAfterLastClosed(window Window) {
+	application_.openWindows.Add(1)
+	var closed sync.Once
+	window.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+		closed.Do(func() {
+			if application_.openWindows.Add(-1) == 0 {
+				go application_.wails.Quit()
+			}
+		})
+	})
 }
 
 func FrameOfImpl[F any](frame func(int) func(int) func(int) func(int) F, window Window) F {
@@ -212,6 +235,10 @@ func ChooseFolderImpl[R any](failed func(error) R, chosen func(string) R, app Ap
 		return failed(err)
 	}
 	return chosen(folder)
+}
+
+func ShowProblemImpl(app Application, title string, detail string) {
+	app.wails.Dialog.Error().SetTitle(title).SetMessage(detail).Show()
 }
 
 func frameFrom[F any](frame func(int) func(int) func(int) func(int) F, bounds application.Rect) F {
