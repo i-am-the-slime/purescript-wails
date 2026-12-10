@@ -360,3 +360,22 @@ func contextMenuData(raw string) string {
 func CopyTextImpl(app Application, text string) {
 	eventloop.Unlocked(func() { app.wails.Clipboard.SetText(text) })
 }
+
+// OpenHiddenWindowImpl makes a frameless, transparent window that stays hidden: Wails shows a
+// window once its page loaded unless it is Hidden. It isn't counted by quitAfterLastClosed.
+func OpenHiddenWindowImpl(app Application, url string, width int, height int, css string) Window {
+	options := application.WebviewWindowOptions{
+		URL:            url,
+		Width:          width,
+		Height:         height,
+		CSS:            css,
+		JS:             pageBridge,
+		Hidden:         true,
+		Frameless:      true,
+		BackgroundType: application.BackgroundTypeTransparent,
+	}
+	options.Mac.Backdrop = application.MacBackdropTransparent
+	var window Window
+	eventloop.Unlocked(func() { window = app.wails.Window.NewWithOptions(options) })
+	return window
+}

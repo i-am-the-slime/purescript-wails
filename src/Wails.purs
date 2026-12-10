@@ -66,6 +66,8 @@ module Wails
   , EditAction(..)
   , addContextMenu
   , copyText
+  , HiddenWindowOptions
+  , openHiddenWindow
   ) where
 
 import Prelude
@@ -472,3 +474,15 @@ copyText :: Application -> String -> Effect Unit
 copyText = copyTextImpl
 
 foreign import copyTextImpl :: Application -> String -> Effect Unit
+
+type HiddenWindowOptions = { url :: Url, width :: Pixels, height :: Pixels, stylesheet :: Stylesheet }
+
+-- | A window that is never shown, its page transparent, for a native binding to show the page
+-- | somewhere else: its web view, in a popover, say (purescript-appkit's `webViewIn` finds it).
+-- | Its page is one of the application's like any window's, with events and calls; `navigate`
+-- | shows another. It doesn't count as open: the application quits when its last shown window
+-- | closes.
+openHiddenWindow :: Application -> HiddenWindowOptions -> Effect Window
+openHiddenWindow application options = openHiddenWindowImpl application (un Url options.url) (un Pixels options.width) (un Pixels options.height) (un Stylesheet options.stylesheet)
+
+foreign import openHiddenWindowImpl :: Application -> String -> Int -> Int -> String -> Effect Window
