@@ -2,13 +2,26 @@ package ffi
 
 import (
 	"strings"
+	"time"
 
 	"github.com/i-am-the-slime/iris-go/eventloop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-type Application = *application.App
+// Application is the Wails application with the commands its File menu holds.
+type Application = *app
+
+type app struct {
+	wails        *application.App
+	fileCommands []fileCommand
+}
+
+type fileCommand struct {
+	label      string
+	shortcut   string
+	whenChosen func()
+}
 
 type Window = *application.WebviewWindow
 
@@ -32,7 +45,7 @@ const followTitle = `(() => {
 })();`
 
 func NewApplicationImpl(name string) Application {
-	return application.New(application.Options{
+	created := &app{wails: application.New(application.Options{
 		Name: name,
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
@@ -42,13 +55,42 @@ func NewApplicationImpl(name string) Application {
 				window.SetTitle(title)
 			}
 		},
-	})
+	})}
+	created.setMenu()
+	return created
+}
+
+// setMenu is the platform's standard menu, with the File menu's commands above Close Window.
+func (application_ *app) setMenu() {
+	menu := application.NewMenu()
+	menu.AddRole(application.AppMenu)
+	file := menu.AddSubmenu("File")
+	for _, command := range application_.fileCommands {
+		chosen := command.whenChosen
+		file.Add(command.label).SetAccelerator(command.shortcut).OnClick(func(*application.Context) {
+			go eventloop.Turn(chosen)
+		})
+	}
+	if len(application_.fileCommands) > 0 {
+		file.AddSeparator()
+	}
+	file.AddRole(application.CloseWindow)
+	menu.AddRole(application.EditMenu)
+	menu.AddRole(application.ViewMenu)
+	menu.AddRole(application.WindowMenu)
+	menu.AddRole(application.HelpMenu)
+	application_.wails.Menu.Set(menu)
+}
+
+func AddFileCommandImpl(app Application, label string, shortcut string, whenChosen func()) {
+	app.fileCommands = append(app.fileCommands, fileCommand{label: label, shortcut: shortcut, whenChosen: whenChosen})
+	eventloop.Unlocked(app.setMenu)
 }
 
 // WhenStartedImpl calls started on a goroutine of its own, so the main thread is free for the
 // windows and dialogs it opens.
 func WhenStartedImpl(app Application, started func()) {
-	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+	app.wails.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go started()
 	})
 }
@@ -56,7 +98,7 @@ func WhenStartedImpl(app Application, started func()) {
 // RunImpl lets go of the event loop while the application runs, so fibers keep going.
 func RunImpl[R any](stopped R, failed func(error) R, app Application) R {
 	var err error
-	eventloop.Unlocked(func() { err = app.Run() })
+	eventloop.Unlocked(func() { err = app.wails.Run() })
 	if err != nil {
 		return failed(err)
 	}
@@ -64,10 +106,10 @@ func RunImpl[R any](stopped R, failed func(error) R, app Application) R {
 }
 
 func QuitImpl(app Application) {
-	eventloop.Unlocked(app.Quit)
+	eventloop.Unlocked(app.wails.Quit)
 }
 
-func OpenWindowImpl(app Application, title string, url string, width int, height int, css string, followsPageTitle bool) Window {
+func OpenWindowImpl(app Application, title string, url string, centered bool, x int, y int, width int, height int, css string, followsPageTitle bool) Window {
 	options := application.WebviewWindowOptions{
 		Title:  title,
 		URL:    url,
@@ -75,16 +117,79 @@ func OpenWindowImpl(app Application, title string, url string, width int, height
 		Height: height,
 		CSS:    css,
 	}
+	if !centered {
+		options.InitialPosition = application.WindowXY
+		options.X = x
+		options.Y = y
+	}
 	if followsPageTitle {
 		options.JS = followTitle
 	}
 	var window Window
-	eventloop.Unlocked(func() { window = app.Window.NewWithOptions(options) })
+	eventloop.Unlocked(func() {
+		window = app.wails.Window.NewWithOptions(options)
+		// The options' X and Y count from the screen's usable part; a frame counts from the main
+		// screen's top left, as Bounds does.
+		if !centered {
+			window.SetBounds(application.Rect{X: x, Y: y, Width: width, Height: height})
+		}
+	})
 	return window
 }
 
+func FrameOfImpl[F any](frame func(int) func(int) func(int) func(int) F, window Window) F {
+	var bounds application.Rect
+	eventloop.Unlocked(func() { bounds = window.Bounds() })
+	return frameFrom(frame, bounds)
+}
+
+// WhenFrameChangesImpl reads the frame on a goroutine of its own: Wails sends window events from
+// the main thread, which reading the frame needs free.
+func WhenFrameChangesImpl[F any](frame func(int) func(int) func(int) func(int) F, window Window, changed func(F)) {
+	callBack := func(*application.WindowEvent) {
+		go func() {
+			now := frameFrom(frame, window.Bounds())
+			eventloop.Turn(func() { changed(now) })
+		}()
+	}
+	window.OnWindowEvent(events.Common.WindowDidMove, callBack)
+	window.OnWindowEvent(events.Common.WindowDidResize, callBack)
+}
+
+// VisibleAreasImpl waits a little for Wails to have looked at the screens, which it does as the
+// application finishes launching.
+func VisibleAreasImpl[F any](frame func(int) func(int) func(int) func(int) F, app Application) []F {
+	var screens []*application.Screen
+	eventloop.Unlocked(func() {
+		for waited := 0; waited < 50; waited++ {
+			if screens = app.wails.Screen.GetAll(); len(screens) > 0 {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	areas := []F{}
+	for _, screen := range screens {
+		area := frameFrom(frame, screen.WorkArea)
+		if screen.IsPrimary {
+			areas = append([]F{area}, areas...)
+		} else {
+			areas = append(areas, area)
+		}
+	}
+	return areas
+}
+
+func NavigateImpl(window Window, url string) {
+	eventloop.Unlocked(func() { window.SetURL(url) })
+}
+
+func RunScriptImpl(window Window, script string) {
+	eventloop.Unlocked(func() { window.ExecJS(script) })
+}
+
 func ChooseFolderImpl[R any](failed func(error) R, chosen func(string) R, app Application, prompt string) R {
-	folder, err := app.Dialog.OpenFile().
+	folder, err := app.wails.Dialog.OpenFile().
 		CanChooseDirectories(true).
 		CanChooseFiles(false).
 		CanCreateDirectories(true).
@@ -95,4 +200,8 @@ func ChooseFolderImpl[R any](failed func(error) R, chosen func(string) R, app Ap
 		return failed(err)
 	}
 	return chosen(folder)
+}
+
+func frameFrom[F any](frame func(int) func(int) func(int) func(int) F, bounds application.Rect) F {
+	return frame(bounds.X)(bounds.Y)(bounds.Width)(bounds.Height)
 }
