@@ -29,17 +29,24 @@ type Window = *application.WebviewWindow
 // changes; the rest of the message is the title.
 const titleMessage = "purescript-wails:title:"
 
-// followTitle sends the page's title now and whenever it changes. Wails runs it after every
-// navigation; it posts through the same bridge Wails' own runtime uses, which every page has, on
-// any origin.
-const followTitle = `(() => {
-  if (window.__pureScriptWailsTitle) return;
-  window.__pureScriptWailsTitle = true;
+// pageBridge runs in every page after it loads. It tells Wails the page is ready for scripts, as
+// Wails' own runtime would, which a page from a server of its own doesn't have; until then Wails
+// holds back what ExecJS sends. It posts through the bridge Wails' runtime uses, which every page
+// has, on any origin.
+const pageBridge = `(() => {
   const send = (message) => {
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) window.webkit.messageHandlers.external.postMessage(message);
     else if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(message);
   };
-  const post = () => send("` + titleMessage + `" + document.title);
+  send("wails:runtime:ready");
+  window.__pureScriptWailsSend = send;
+})();`
+
+// followTitle sends the page's title now and whenever it changes.
+const followTitle = `(() => {
+  if (window.__pureScriptWailsTitle) return;
+  window.__pureScriptWailsTitle = true;
+  const post = () => window.__pureScriptWailsSend("` + titleMessage + `" + document.title);
   post();
   new MutationObserver(post).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
 })();`
@@ -122,8 +129,9 @@ func OpenWindowImpl(app Application, title string, url string, centered bool, x 
 		options.X = x
 		options.Y = y
 	}
+	options.JS = pageBridge
 	if followsPageTitle {
-		options.JS = followTitle
+		options.JS += followTitle
 	}
 	var window Window
 	eventloop.Unlocked(func() {
