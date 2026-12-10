@@ -13,3 +13,18 @@ export const onEventImpl = (runtime, name, heard) => {
 };
 
 export const callImpl = (runtime, id, name, argument) => runtime.Call.ByID(id, name, argument);
+
+// Wails reads the menu's name and data from the element's computed style when it is right-clicked:
+// the data as a quoted CSS string, URI-encoded so that no character of it ends the string (Wails.go
+// decodes it).
+export const offerContextMenuImpl = (name, data, element) => {
+  element.style.setProperty("--custom-contextmenu", name);
+  element.style.setProperty("--custom-contextmenu-data", '"' + encodeURIComponent(data) + '"');
+  element.style.removeProperty("--default-contextmenu");
+};
+
+export const offerNoContextMenuImpl = (element) => {
+  element.style.removeProperty("--custom-contextmenu");
+  element.style.removeProperty("--custom-contextmenu-data");
+  element.style.setProperty("--default-contextmenu", "hide");
+};

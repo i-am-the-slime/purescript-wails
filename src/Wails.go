@@ -3,6 +3,7 @@ package ffi
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -307,4 +308,55 @@ func NativeWindowImpl(window Window) int {
 		application.InvokeSync(func() {})
 	})
 	return int(uintptr(native))
+}
+
+// ContextMenu is a right-click menu being put together, before it is added by its name.
+type ContextMenu = *application.ContextMenu
+
+func NewContextMenuImpl() ContextMenu {
+	return &application.ContextMenu{Menu: application.NewMenu()}
+}
+
+func AddContextCommandImpl(menu ContextMenu, label string, shortcut string, enabled bool, chosen func(string)) {
+	item := menu.Add(label).SetEnabled(enabled)
+	if shortcut != "" {
+		item.SetAccelerator(shortcut)
+	}
+	item.OnClick(func(context *application.Context) {
+		data := contextMenuData(context.ContextMenuData())
+		go eventloop.Turn(func() { chosen(data) })
+	})
+}
+
+// editRoles are EditAction's, in its order.
+var editRoles = []application.Role{application.Cut, application.Copy, application.Paste, application.SelectAll}
+
+func AddEditCommandImpl(menu ContextMenu, action int) {
+	menu.AddRole(editRoles[action])
+}
+
+func AddContextSeparatorImpl(menu ContextMenu) {
+	menu.AddSeparator()
+}
+
+func AddContextMenuImpl(app Application, name string, menu ContextMenu) {
+	app.wails.ContextMenu.Add(name, menu)
+}
+
+// contextMenuData is the data as the page gave it to Wails.Page.offerContextMenu: Wails reads it
+// from the element's style, where it stands as a CSS string, quoted and URI-encoded.
+func contextMenuData(raw string) string {
+	quoted := strings.TrimSpace(raw)
+	if len(quoted) >= 2 && quoted[0] == '"' && quoted[len(quoted)-1] == '"' {
+		quoted = quoted[1 : len(quoted)-1]
+	}
+	data, err := url.PathUnescape(quoted)
+	if err != nil {
+		return quoted
+	}
+	return data
+}
+
+func CopyTextImpl(app Application, text string) {
+	eventloop.Unlocked(func() { app.wails.Clipboard.SetText(text) })
 }

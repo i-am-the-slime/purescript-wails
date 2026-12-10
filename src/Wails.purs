@@ -59,12 +59,20 @@ module Wails
   , showProblem
   , NativeWindow(..)
   , nativeWindow
+  , ContextMenuName(..)
+  , ContextMenuData(..)
+  , ContextMenuItem(..)
+  , ItemState(..)
+  , EditAction(..)
+  , addContextMenu
+  , copyText
   ) where
 
 import Prelude
 
 import Data.Either (Either(..), either)
-import Data.Maybe (Maybe(..))
+import Data.Foldable (for_)
+import Data.Maybe (Maybe(..), maybe)
 import Data.Newtype (class Newtype, un)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
@@ -392,3 +400,75 @@ nativeWindow :: Window -> Effect NativeWindow
 nativeWindow window = NativeWindow <$> nativeWindowImpl window
 
 foreign import nativeWindowImpl :: Window -> Effect Int
+
+-- | A right-click menu by its name: an element of a page offers it with
+-- | `Wails.Page.offerContextMenu`, `note`.
+newtype ContextMenuName = ContextMenuName String
+
+derive instance Newtype ContextMenuName _
+derive newtype instance Eq ContextMenuName
+derive newtype instance Show ContextMenuName
+
+-- | What the element the menu was opened on says about itself, given with the menu's name: text,
+-- | usually JSON.
+newtype ContextMenuData = ContextMenuData String
+
+derive instance Newtype ContextMenuData _
+derive newtype instance Eq ContextMenuData
+derive newtype instance Show ContextMenuData
+
+-- | Whether a menu item can be chosen, or is greyed out.
+data ItemState = Enabled | Disabled
+
+derive instance Eq ItemState
+
+-- | The standard editing commands, as the Edit menu has them: they act on what has the focus in
+-- | the page (a field, an editor, the selection), as the platform does it.
+data EditAction = Cut | Copy | Paste | SelectAll
+
+derive instance Eq EditAction
+
+-- | A right-click menu's item: a command of the application's own, which hears the data of the
+-- | element it was opened on; a standard editing command; or a line between groups. The
+-- | shortcut is only shown, as a hint at the key that does the same elsewhere.
+data ContextMenuItem
+  = ContextCommand { label :: MenuLabel, shortcut :: Maybe Shortcut, state :: ItemState, chosen :: ContextMenuData -> Effect Unit }
+  | EditCommand EditAction
+  | ContextSeparator
+
+-- | A native right-click menu (NSMenu on macOS), under its name: a right-click on an element that
+-- | offers it opens it where the pointer is. What a command does runs holding the lock Aff fibers
+-- | share. Adding one with a name again replaces it.
+addContextMenu :: Application -> ContextMenuName -> Array ContextMenuItem -> Effect Unit
+addContextMenu application name items = do
+  menu <- newContextMenuImpl
+  for_ items case _ of
+    ContextCommand command -> addContextCommandImpl menu (un MenuLabel command.label) (maybe "" (un Shortcut) command.shortcut) (command.state == Enabled) (command.chosen <<< ContextMenuData)
+    EditCommand action -> addEditCommandImpl menu (roleOf action)
+    ContextSeparator -> addContextSeparatorImpl menu
+  addContextMenuImpl application (un ContextMenuName name) menu
+  where
+  -- The order of EditAction, as Wails.go reads it.
+  roleOf = case _ of
+    Cut -> 0
+    Copy -> 1
+    Paste -> 2
+    SelectAll -> 3
+
+foreign import data ContextMenu :: Type
+
+foreign import newContextMenuImpl :: Effect ContextMenu
+
+foreign import addContextCommandImpl :: ContextMenu -> String -> String -> Boolean -> (String -> Effect Unit) -> Effect Unit
+
+foreign import addEditCommandImpl :: ContextMenu -> Int -> Effect Unit
+
+foreign import addContextSeparatorImpl :: ContextMenu -> Effect Unit
+
+foreign import addContextMenuImpl :: Application -> String -> ContextMenu -> Effect Unit
+
+-- | Puts the text on the clipboard, as plain text.
+copyText :: Application -> String -> Effect Unit
+copyText = copyTextImpl
+
+foreign import copyTextImpl :: Application -> String -> Effect Unit

@@ -6,6 +6,7 @@ package:
     - effect
     - either
     - exceptions
+    - foldable-traversable
     - go-http
     - go-io
     - go-os

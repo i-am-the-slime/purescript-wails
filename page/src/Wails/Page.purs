@@ -23,6 +23,10 @@ module Wails.Page
   , loadRuntime
   , onEvent
   , call
+  , ContextMenuName(..)
+  , ContextMenuData(..)
+  , offerContextMenu
+  , offerNoContextMenu
   ) where
 
 import Prelude
@@ -33,7 +37,8 @@ import Data.Newtype (class Newtype, un)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Exception (message)
-import Effect.Uncurried (EffectFn1, EffectFn3, EffectFn4, mkEffectFn1, runEffectFn3, runEffectFn4)
+import Effect.Uncurried (EffectFn1, EffectFn3, EffectFn4, mkEffectFn1, runEffectFn1, runEffectFn3, runEffectFn4)
+import Web.HTML.HTMLElement (HTMLElement)
 
 -- | Wails' runtime, `/wails/runtime.js`, which a window serves next to its own pages.
 foreign import data Runtime :: Type
@@ -108,3 +113,32 @@ foreign import callImpl :: EffectFn4 Runtime Int String String (Promise String)
 -- | The binding ID Go answers pages' calls under (`pageCallsID` in Wails.go).
 callID :: Int
 callID = 1347639137
+
+-- | A right-click menu the application has under this name (`Wails.addContextMenu`).
+newtype ContextMenuName = ContextMenuName String
+
+derive instance Newtype ContextMenuName _
+derive newtype instance Eq ContextMenuName
+derive newtype instance Show ContextMenuName
+
+-- | What the element tells the menu's commands about itself: text, usually JSON.
+newtype ContextMenuData = ContextMenuData String
+
+derive instance Newtype ContextMenuData _
+derive newtype instance Eq ContextMenuData
+derive newtype instance Show ContextMenuData
+
+-- | A right-click on the element, or on anything in it that offers nothing of its own, opens the
+-- | application's native menu by that name, whose commands hear the data. Wails' runtime reads
+-- | both from the element's style, when the click comes; the data any text at all.
+offerContextMenu :: ContextMenuName -> ContextMenuData -> HTMLElement -> Effect Unit
+offerContextMenu name data_ element = runEffectFn3 offerContextMenuImpl (un ContextMenuName name) (un ContextMenuData data_) element
+
+foreign import offerContextMenuImpl :: EffectFn3 String String HTMLElement Unit
+
+-- | A right-click on the element opens no menu: neither the application's nor the browser
+-- | engine's own (Reload, Inspect Element). Wails' debug builds still show the engine's.
+offerNoContextMenu :: HTMLElement -> Effect Unit
+offerNoContextMenu element = runEffectFn1 offerNoContextMenuImpl element
+
+foreign import offerNoContextMenuImpl :: EffectFn1 HTMLElement Unit
