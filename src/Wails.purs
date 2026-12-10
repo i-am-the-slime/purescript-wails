@@ -57,6 +57,8 @@ module Wails
   , runScript
   , chooseFolder
   , showProblem
+  , NativeWindow(..)
+  , nativeWindow
   ) where
 
 import Prelude
@@ -375,3 +377,18 @@ foreign import showProblemImpl :: Application -> String -> String -> Effect Unit
 
 frame :: Int -> Int -> Int -> Int -> Frame
 frame x y width height = { x: Pixels x, y: Pixels y, width: Pixels width, height: Pixels height }
+
+-- | The window as the platform knows it, by its address in memory: the NSWindow on macOS, for
+-- | native bindings such as purescript-appkit's toolbar.
+newtype NativeWindow = NativeWindow Int
+
+derive instance Newtype NativeWindow _
+derive newtype instance Eq NativeWindow
+derive newtype instance Show NativeWindow
+
+-- | The window's NSWindow (macOS), once Wails has made it and set it up: what is done to it from
+-- | then on isn't undone by Wails' own setup, such as its toolbar.
+nativeWindow :: Window -> Effect NativeWindow
+nativeWindow window = NativeWindow <$> nativeWindowImpl window
+
+foreign import nativeWindowImpl :: Window -> Effect Int

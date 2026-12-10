@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/i-am-the-slime/iris-go/aff"
 	"github.com/i-am-the-slime/iris-go/eventloop"
@@ -289,4 +290,21 @@ func (calls *pageCalls) Answer(name string, argument string) (string, error) {
 func AnswerCallsImpl(app Application, answer func(string) func(string) CallOutcome) {
 	application.RegisterBindingMethodID((*pageCalls).Answer, pageCallsID)
 	app.wails.RegisterService(application.NewService(&pageCalls{answer: answer}))
+}
+
+// NativeWindowImpl waits a little for Wails to have made the window, which it does on the main
+// thread after NewWithOptions, and then for the rest of that setup, which comes in the same turn
+// of the main thread.
+func NativeWindowImpl(window Window) int {
+	var native unsafe.Pointer
+	eventloop.Unlocked(func() {
+		for waited := 0; waited < 100; waited++ {
+			if native = window.NativeWindow(); native != nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		application.InvokeSync(func() {})
+	})
+	return int(uintptr(native))
 }
