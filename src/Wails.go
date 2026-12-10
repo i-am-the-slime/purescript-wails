@@ -1,9 +1,12 @@
 package ffi
 
 import (
+	"errors"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/i-am-the-slime/iris-go/aff"
 	"github.com/i-am-the-slime/iris-go/eventloop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -51,9 +54,10 @@ const followTitle = `(() => {
   new MutationObserver(post).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
 })();`
 
-func NewApplicationImpl(name string) Application {
+func NewApplicationImpl(name string, pages http.Handler) Application {
 	created := &app{wails: application.New(application.Options{
-		Name: name,
+		Name:   name,
+		Assets: application.AssetOptions{Handler: pages, DisableLogging: true},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
@@ -212,4 +216,38 @@ func ChooseFolderImpl[R any](failed func(error) R, chosen func(string) R, app Ap
 
 func frameFrom[F any](frame func(int) func(int) func(int) func(int) F, bounds application.Rect) F {
 	return frame(bounds.X)(bounds.Y)(bounds.Width)(bounds.Height)
+}
+
+func EmitImpl(app Application, name string, data string) {
+	eventloop.Unlocked(func() { app.wails.Event.Emit(name, data) })
+}
+
+// pageCallsID is the binding ID pages call pageCalls.Answer by (Wails.Page's callID): fixed, so it
+// doesn't depend on the Go package path Iris gives this file.
+const pageCallsID uint32 = 1347639137
+
+// CallOutcome is what an answer to a page's call comes to: the reply, or why there is none.
+type CallOutcome struct {
+	reply   string
+	failure error
+}
+
+func AnsweredImpl(reply string) CallOutcome { return CallOutcome{reply: reply} }
+
+func FailedImpl(why string) CallOutcome { return CallOutcome{failure: errors.New(why)} }
+
+// pageCalls is the one service pages call: by a name, with JSON, for JSON.
+type pageCalls struct {
+	answer func(string) func(string) CallOutcome
+}
+
+// Answer runs the answer as a fiber on the call's goroutine, as an HTTP handler would.
+func (calls *pageCalls) Answer(name string, argument string) (string, error) {
+	outcome := aff.RunHere(func() CallOutcome { return calls.answer(name)(argument) })
+	return outcome.reply, outcome.failure
+}
+
+func AnswerCallsImpl(app Application, answer func(string) func(string) CallOutcome) {
+	application.RegisterBindingMethodID((*pageCalls).Answer, pageCallsID)
+	app.wails.RegisterService(application.NewService(&pageCalls{answer: answer}))
 }

@@ -1,9 +1,12 @@
 package:
   name: wails
-  description: Native desktop windows around web pages with Wails 3, for PureScript compiled to Go with Iris
+  description: Native desktop windows around web pages with Wails 3, for PureScript compiled to Go with Iris; Wails.Page is in the wails-page package (page/)
   dependencies:
+    - aff
     - effect
     - either
+    - exceptions
+    - go-http
     - go-io
     - go-os
     - maybe
@@ -21,13 +24,17 @@ workspace:
   extraPackages:
     go-io:
       git: https://github.com/i-am-the-slime/purescript-go.git
-      ref: 3993370dcc019d9bf774ad8f1605fc90e3460e9e
+      ref: 14c2061ab0f8ce5a8a4a95b42b44694d50190bbc
       subdir: packages/go-io
     go-os:
       git: https://github.com/i-am-the-slime/purescript-go.git
-      ref: 3993370dcc019d9bf774ad8f1605fc90e3460e9e
+      ref: 14c2061ab0f8ce5a8a4a95b42b44694d50190bbc
       subdir: packages/go-os
+    go-http:
+      git: https://github.com/i-am-the-slime/purescript-go.git
+      ref: 14c2061ab0f8ce5a8a4a95b42b44694d50190bbc
+      subdir: packages/go-http
     go-bytes:
       git: https://github.com/i-am-the-slime/purescript-go.git
-      ref: 3993370dcc019d9bf774ad8f1605fc90e3460e9e
+      ref: 14c2061ab0f8ce5a8a4a95b42b44694d50190bbc
       subdir: packages/go-bytes

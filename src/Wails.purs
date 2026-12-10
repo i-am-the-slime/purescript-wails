@@ -1,11 +1,12 @@
 -- | Native desktop windows around web pages with Wails 3, for PureScript compiled to Go with Iris:
--- | the application and its menu, windows that show a URL, and the native folder picker.
+-- | the application and its menu, its pages, windows that show them, events and calls between
+-- | Go and the page, and the native folder picker.
 -- |
 -- |     main = do
--- |       application <- newApplication (ApplicationName "Notes")
+-- |       application <- newApplication (ApplicationName "Notes") (goHandler pages)
 -- |       addFileCommand application { label: MenuLabel "New Note", shortcut: Shortcut "CmdOrCtrl+N" } (log "new")
 -- |       whenStarted application do
--- |         _ <- openWindow application { title: WindowTitle "Notes", url: Url "http://127.0.0.1:4800/", placement: Centered { width: Pixels 1200, height: Pixels 800 }, stylesheet: Stylesheet "", titleSource: FollowsPageTitle } # liftEffect
+-- |         _ <- openWindow application { title: WindowTitle "Notes", url: ownPage, placement: Centered { width: Pixels 1200, height: Pixels 800 }, stylesheet: Stylesheet "", titleSource: FollowsPageTitle } # liftEffect
 -- |         pure unit
 -- |       run application >>= either (show >>> log) pure
 -- |
@@ -29,7 +30,16 @@ module Wails
   , Placement(..)
   , WindowOptions
   , MenuCommand
+  , EventName(..)
+  , EventData(..)
+  , CallName(..)
+  , CallArgument(..)
+  , CallReply(..)
+  , CallFailure(..)
   , newApplication
+  , ownPage
+  , emit
+  , answerCalls
   , addFileCommand
   , whenStarted
   , run
@@ -45,14 +55,17 @@ module Wails
 
 import Prelude
 
-import Data.Either (Either(..))
+import Data.Either (Either(..), either)
 import Data.Maybe (Maybe(..))
 import Data.Newtype (class Newtype, un)
 import Effect (Effect)
+import Effect.Aff (Aff, attempt)
+import Effect.Exception (message)
 import Go.Error (GoError)
 import Go.FilePath (FilePath(..))
 import Go.IO (IO)
 import Go.IO.Internal (IO(..))
+import Go.Net.HTTP (GoHandler)
 
 -- | A Wails application: its menu, its windows, its dialogs.
 foreign import data Application :: Type
@@ -149,12 +162,81 @@ type WindowOptions =
 
 type MenuCommand = { label :: MenuLabel, shortcut :: Shortcut }
 
--- | An application with the platform's standard menu, which quits when its last window closes.
--- | Make one, before `run`.
-newApplication :: ApplicationName -> Effect Application
-newApplication name = newApplicationImpl (un ApplicationName name)
+-- | What Go tells pages it emits to: `notes:changed`.
+newtype EventName = EventName String
 
-foreign import newApplicationImpl :: String -> Effect Application
+derive instance Newtype EventName _
+derive newtype instance Eq EventName
+derive newtype instance Show EventName
+
+-- | What an event carries: text, usually JSON.
+newtype EventData = EventData String
+
+derive instance Newtype EventData _
+derive newtype instance Eq EventData
+derive newtype instance Show EventData
+
+-- | What a page calls Go by: `save`.
+newtype CallName = CallName String
+
+derive instance Newtype CallName _
+derive newtype instance Eq CallName
+derive newtype instance Show CallName
+
+-- | What a page's call carries: text, usually JSON.
+newtype CallArgument = CallArgument String
+
+derive instance Newtype CallArgument _
+derive newtype instance Eq CallArgument
+derive newtype instance Show CallArgument
+
+-- | What a call comes back to the page with: text, usually JSON.
+newtype CallReply = CallReply String
+
+derive instance Newtype CallReply _
+derive newtype instance Eq CallReply
+derive newtype instance Show CallReply
+
+-- | Why a call has no reply; the page's call fails with it.
+newtype CallFailure = CallFailure String
+
+derive instance Newtype CallFailure _
+derive newtype instance Eq CallFailure
+derive newtype instance Show CallFailure
+
+-- | An application with the platform's standard menu, which quits when its last window closes.
+-- | Its windows' own pages (`ownPage`) are what the handler answers, with Wails' runtime next to
+-- | them at `/wails/runtime.js`, for events and calls. Make one, before `run`.
+newApplication :: ApplicationName -> GoHandler -> Effect Application
+newApplication name pages = newApplicationImpl (un ApplicationName name) pages
+
+foreign import newApplicationImpl :: String -> GoHandler -> Effect Application
+
+-- | The start of the application's own pages, for `openWindow` and `navigate`; `Url "/doc/1"` is
+-- | another of them.
+ownPage :: Url
+ownPage = Url "/"
+
+-- | Sends the event to every page the application's windows show; a page hears it with
+-- | `Wails.Page.onEvent`.
+emit :: Application -> EventName -> EventData -> Effect Unit
+emit application name data_ = emitImpl application (un EventName name) (un EventData data_)
+
+foreign import emitImpl :: Application -> String -> String -> Effect Unit
+
+-- | How Go answers the calls pages make with `Wails.Page.call`, each on a thread of its own. What
+-- | the answer fails with, or throws, the page's call fails with. Before `run`, once.
+answerCalls :: Application -> (CallName -> CallArgument -> Aff (Either CallFailure CallReply)) -> Effect Unit
+answerCalls application answer = answerCallsImpl application \name argument ->
+  attempt (answer (CallName name) (CallArgument argument)) <#> either (failedImpl <<< message) (either (failedImpl <<< un CallFailure) (answeredImpl <<< un CallReply))
+
+foreign import data CallOutcome :: Type
+
+foreign import answerCallsImpl :: Application -> (String -> String -> Aff CallOutcome) -> Effect Unit
+
+foreign import answeredImpl :: String -> CallOutcome
+
+foreign import failedImpl :: String -> CallOutcome
 
 -- | Adds a command to the File menu, after the ones added before and above Close Window. What it
 -- | does runs holding the lock Aff fibers share, as a fiber's step would.
@@ -182,8 +264,8 @@ quit = quitImpl
 
 foreign import quitImpl :: Application -> Effect Unit
 
--- | Opens a window showing the URL. A URL on the network (`http://…`) is loaded from there, so a
--- | page with its own server keeps its event streams and requests as in a browser.
+-- | Opens a window showing the URL: one of the application's own pages (`ownPage`), or one on the
+-- | network (`http://…`), which keeps its event streams and requests as in a browser.
 openWindow :: Application -> WindowOptions -> Effect Window
 openWindow application options = openWindowImpl application (un WindowTitle options.title) (un Url options.url) placed.centered placed.x placed.y placed.width placed.height (un Stylesheet options.stylesheet) (options.titleSource == FollowsPageTitle)
   where
