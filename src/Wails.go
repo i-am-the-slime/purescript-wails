@@ -128,13 +128,25 @@ func QuitImpl(app Application) {
 	eventloop.Unlocked(app.wails.Quit)
 }
 
-func OpenWindowImpl(app Application, title string, url string, centered bool, x int, y int, width int, height int, css string, followsPageTitle bool) Window {
+func OpenWindowImpl(app Application, title string, url string, centered bool, x int, y int, width int, height int, css string, followsPageTitle bool, insetTitleBar bool, glassStyle int) Window {
 	options := application.WebviewWindowOptions{
 		Title:  title,
 		URL:    url,
 		Width:  width,
 		Height: height,
 		CSS:    css,
+	}
+	if insetTitleBar {
+		options.Mac.TitleBar = application.MacTitleBarHiddenInset
+	}
+	// glassStyle is a MacLiquidGlassStyle, or -1 for none. Where NSGlassEffectView is missing,
+	// Wails falls back to an NSVisualEffectView: the sidebar's material, then.
+	if glassStyle >= 0 {
+		options.Mac.Backdrop = application.MacBackdropLiquidGlass
+		options.Mac.LiquidGlass = application.MacLiquidGlass{
+			Style:    application.MacLiquidGlassStyle(glassStyle),
+			Material: application.NSVisualEffectMaterialSidebar,
+		}
 	}
 	if !centered {
 		options.InitialPosition = application.WindowXY

@@ -14,6 +14,8 @@ main = do
         , placement: Centered { width: Pixels 1200, height: Pixels 800 }
         , stylesheet: Stylesheet "html, body { overscroll-behavior: none; }"
         , titleSource: FollowsPageTitle
+        , titleBar: StandardTitleBar
+        , backdrop: Opaque
         }
       whenFrameChanges window \frame -> log (show frame.x <> ", " <> show frame.y)
   run application >>= either (show >>> log) pure

@@ -6,7 +6,7 @@
 -- |       application <- newApplication (ApplicationName "Notes") (goHandler pages)
 -- |       addFileCommand application { label: MenuLabel "New Note", shortcut: Shortcut "CmdOrCtrl+N" } (log "new")
 -- |       whenStarted application do
--- |         _ <- openWindow application { title: WindowTitle "Notes", url: ownPage, placement: Centered { width: Pixels 1200, height: Pixels 800 }, stylesheet: Stylesheet "", titleSource: FollowsPageTitle } # liftEffect
+-- |         _ <- openWindow application { title: WindowTitle "Notes", url: ownPage, placement: Centered { width: Pixels 1200, height: Pixels 800 }, stylesheet: Stylesheet "", titleSource: FollowsPageTitle, titleBar: StandardTitleBar, backdrop: Opaque } # liftEffect
 -- |         pure unit
 -- |       run application >>= either (show >>> log) pure
 -- |
@@ -28,6 +28,9 @@ module Wails
   , Shortcut(..)
   , Script(..)
   , TitleSource(..)
+  , TitleBar(..)
+  , Backdrop(..)
+  , GlassStyle(..)
   , Frame
   , Placement(..)
   , WindowOptions
@@ -158,6 +161,26 @@ data TitleSource = KeepsTitle | FollowsPageTitle
 
 derive instance Eq TitleSource
 
+-- | The title bar on macOS: the standard one, or none, with the page reaching up under the
+-- | traffic lights, which sit inset in a bar as high as a unified toolbar (52 points), as in Finder.
+-- | The page then draws that strip itself; `--wails-draggable: drag` makes a part of it move the
+-- | window.
+data TitleBar = StandardTitleBar | InsetTitleBar
+
+derive instance Eq TitleBar
+
+-- | What is behind the page on macOS: the window's plain background, or Liquid Glass (macOS 26,
+-- | else the sidebar's vibrant material), which shows wherever the page is transparent. A
+-- | transparent page needs the program built with `-tags private_mac_apis`.
+data Backdrop = Opaque | LiquidGlass GlassStyle
+
+derive instance Eq Backdrop
+
+-- | The glass follows the system's appearance, or is always light, dark, or clear and vibrant.
+data GlassStyle = GlassAutomatic | GlassLight | GlassDark | GlassVibrant
+
+derive instance Eq GlassStyle
+
 -- | Where a window is and how big, or a part of a screen: from the top left of the main screen,
 -- | downwards. A screen above or left of the main one has negative coordinates.
 type Frame = { x :: Pixels, y :: Pixels, width :: Pixels, height :: Pixels }
@@ -175,6 +198,8 @@ type WindowOptions =
   , placement :: Placement
   , stylesheet :: Stylesheet
   , titleSource :: TitleSource
+  , titleBar :: TitleBar
+  , backdrop :: Backdrop
   }
 
 type MenuCommand = { label :: MenuLabel, shortcut :: Shortcut }
@@ -284,13 +309,20 @@ foreign import quitImpl :: Application -> Effect Unit
 -- | Opens a window showing the URL: one of the application's own pages (`ownPage`), or one on the
 -- | network (`http://…`), which keeps its event streams and requests as in a browser.
 openWindow :: Application -> WindowOptions -> Effect Window
-openWindow application options = openWindowImpl application (un WindowTitle options.title) (un Url options.url) placed.centered placed.x placed.y placed.width placed.height (un Stylesheet options.stylesheet) (options.titleSource == FollowsPageTitle)
+openWindow application options = openWindowImpl application (un WindowTitle options.title) (un Url options.url) placed.centered placed.x placed.y placed.width placed.height (un Stylesheet options.stylesheet) (options.titleSource == FollowsPageTitle) (options.titleBar == InsetTitleBar) glass
   where
+  -- Wails' MacLiquidGlassStyle, or none.
+  glass = case options.backdrop of
+    Opaque -> -1
+    LiquidGlass GlassAutomatic -> 0
+    LiquidGlass GlassLight -> 1
+    LiquidGlass GlassDark -> 2
+    LiquidGlass GlassVibrant -> 3
   placed = case options.placement of
     Centered size -> { centered: true, x: 0, y: 0, width: un Pixels size.width, height: un Pixels size.height }
     Placed frame -> { centered: false, x: un Pixels frame.x, y: un Pixels frame.y, width: un Pixels frame.width, height: un Pixels frame.height }
 
-foreign import openWindowImpl :: Application -> String -> String -> Boolean -> Int -> Int -> Int -> Int -> String -> Boolean -> Effect Window
+foreign import openWindowImpl :: Application -> String -> String -> Boolean -> Int -> Int -> Int -> Int -> String -> Boolean -> Boolean -> Int -> Effect Window
 
 -- | Where the window is now, and how big.
 frameOf :: Window -> Effect Frame
