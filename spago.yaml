@@ -1,0 +1,33 @@
+package:
+  name: wails
+  description: Native desktop windows around web pages with Wails 3, for PureScript compiled to Go with Iris
+  dependencies:
+    - effect
+    - either
+    - go-io
+    - go-os
+    - maybe
+    - newtype
+    - prelude
+  publish:
+    version: 0.1.0
+    license: MIT
+    location:
+      githubOwner: i-am-the-slime
+      githubRepo: purescript-wails
+workspace:
+  packageSet:
+    url: https://raw.githubusercontent.com/rowtype-yoga/purescript-go-package-sets/go-0.1.18-20261201/packages.json
+  extraPackages:
+    go-io:
+      git: https://github.com/i-am-the-slime/purescript-go.git
+      ref: 3993370dcc019d9bf774ad8f1605fc90e3460e9e
+      subdir: packages/go-io
+    go-os:
+      git: https://github.com/i-am-the-slime/purescript-go.git
+      ref: 3993370dcc019d9bf774ad8f1605fc90e3460e9e
+      subdir: packages/go-os
+    go-bytes:
+      git: https://github.com/i-am-the-slime/purescript-go.git
+      ref: 3993370dcc019d9bf774ad8f1605fc90e3460e9e
+      subdir: packages/go-bytes
