@@ -20,7 +20,10 @@ import (
 type Application = *app
 
 type app struct {
-	wails        *application.App
+	wails *application.App
+	name  string
+	// appCommands go in the application menu, after About; fileCommands in File.
+	appCommands  []fileCommand
 	fileCommands []fileCommand
 	// openWindows counts the windows openWindow opened and that aren't closed yet; when the
 	// last one closes, the application quits.
@@ -62,7 +65,7 @@ const followTitle = `(() => {
 })();`
 
 func NewApplicationImpl(name string, pages http.Handler) Application {
-	created := &app{wails: application.New(application.Options{
+	created := &app{name: name, wails: application.New(application.Options{
 		Name:   name,
 		Assets: application.AssetOptions{Handler: pages, DisableLogging: true},
 		// Not macOS's own "quit after the last window closed": to macOS a folder picker shown
@@ -84,7 +87,7 @@ func NewApplicationImpl(name string, pages http.Handler) Application {
 // setMenu is the platform's standard menu, with the File menu's commands above Close Window.
 func (application_ *app) setMenu() {
 	menu := application.NewMenu()
-	menu.AddRole(application.AppMenu)
+	application_.addAppMenu(menu)
 	file := menu.AddSubmenu("File")
 	for _, command := range application_.fileCommands {
 		chosen := command.whenChosen
@@ -101,6 +104,37 @@ func (application_ *app) setMenu() {
 	menu.AddRole(application.WindowMenu)
 	menu.AddRole(application.HelpMenu)
 	application_.wails.Menu.Set(menu)
+}
+
+// addAppMenu is the platform's application menu, with the application's own commands after About,
+// where macOS has Settings…; without any, Wails' own.
+func (application_ *app) addAppMenu(menu *application.Menu) {
+	if len(application_.appCommands) == 0 {
+		menu.AddRole(application.AppMenu)
+		return
+	}
+	appMenu := menu.AddSubmenu(application_.name)
+	appMenu.AddRole(application.About)
+	appMenu.AddSeparator()
+	for _, command := range application_.appCommands {
+		chosen := command.whenChosen
+		appMenu.Add(command.label).SetAccelerator(command.shortcut).OnClick(func(*application.Context) {
+			go eventloop.Turn(chosen)
+		})
+	}
+	appMenu.AddSeparator()
+	appMenu.AddRole(application.ServicesMenu)
+	appMenu.AddSeparator()
+	appMenu.AddRole(application.Hide)
+	appMenu.AddRole(application.HideOthers)
+	appMenu.AddRole(application.UnHide)
+	appMenu.AddSeparator()
+	appMenu.AddRole(application.Quit)
+}
+
+func AddAppCommandImpl(app Application, label string, shortcut string, whenChosen func()) {
+	app.appCommands = append(app.appCommands, fileCommand{label: label, shortcut: shortcut, whenChosen: whenChosen})
+	eventloop.Unlocked(app.setMenu)
 }
 
 func AddFileCommandImpl(app Application, label string, shortcut string, whenChosen func()) {
@@ -378,4 +412,54 @@ func OpenHiddenWindowImpl(app Application, url string, width int, height int, cs
 	var window Window
 	eventloop.Unlocked(func() { window = app.wails.Window.NewWithOptions(options) })
 	return window
+}
+
+// OpenSettingsWindowImpl makes a settings window as macOS has them: hidden until ShowWindowImpl,
+// not resizable by Mark, only its close button working, its title its page's. It isn't counted by
+// quitAfterLastClosed, so closing it never quits the application.
+func OpenSettingsWindowImpl(app Application, title string, url string, width int, height int, css string) Window {
+	options := application.WebviewWindowOptions{
+		Title:                 title,
+		URL:                   url,
+		Width:                 width,
+		Height:                height,
+		CSS:                   css,
+		JS:                    pageBridge + followTitle,
+		Hidden:                true,
+		DisableResize:         true,
+		MinimiseButtonState:   application.ButtonDisabled,
+		MaximiseButtonState:   application.ButtonDisabled,
+		FullscreenButtonState: application.ButtonDisabled,
+	}
+	// The page draws no ground of its own: what is behind it is the window's (see purescript-appkit's
+	// useWindowBackground for macOS's own).
+	options.Mac.Backdrop = application.MacBackdropTransparent
+	var window Window
+	eventloop.Unlocked(func() { window = app.wails.Window.NewWithOptions(options) })
+	return window
+}
+
+// ShowWindowImpl shows the window in front of the others, the one keys go to.
+func ShowWindowImpl(window Window) {
+	eventloop.Unlocked(func() {
+		window.Show()
+		window.Focus()
+	})
+}
+
+func CloseWindowImpl(window Window) {
+	eventloop.Unlocked(window.Close)
+}
+
+func SetFrameImpl(window Window, x int, y int, width int, height int) {
+	eventloop.Unlocked(func() { window.SetBounds(application.Rect{X: x, Y: y, Width: width, Height: height}) })
+}
+
+// WhenClosedImpl tells once the window closes, on a goroutine of its own: Wails tells it from the
+// main thread.
+func WhenClosedImpl(window Window, closed func()) {
+	var once sync.Once
+	window.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+		once.Do(func() { go eventloop.Turn(closed) })
+	})
 }

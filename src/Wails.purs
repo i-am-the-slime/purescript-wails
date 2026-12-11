@@ -68,6 +68,13 @@ module Wails
   , copyText
   , HiddenWindowOptions
   , openHiddenWindow
+  , addAppCommand
+  , SettingsWindowOptions
+  , openSettingsWindow
+  , showWindow
+  , closeWindow
+  , setFrame
+  , whenClosed
   ) where
 
 import Prelude
@@ -486,3 +493,47 @@ openHiddenWindow :: Application -> HiddenWindowOptions -> Effect Window
 openHiddenWindow application options = openHiddenWindowImpl application (un Url options.url) (un Pixels options.width) (un Pixels options.height) (un Stylesheet options.stylesheet)
 
 foreign import openHiddenWindowImpl :: Application -> String -> Int -> Int -> String -> Effect Window
+
+-- | Adds a command to the application menu (macOS: the one named after the application), after
+-- | About and the ones added before: Settings… (⌘,). What it does runs holding the lock Aff fibers
+-- | share, as a fiber's step would.
+addAppCommand :: Application -> MenuCommand -> Effect Unit -> Effect Unit
+addAppCommand application command whenChosen = addAppCommandImpl application (un MenuLabel command.label) (un Shortcut command.shortcut) whenChosen
+
+foreign import addAppCommandImpl :: Application -> String -> String -> Effect Unit -> Effect Unit
+
+type SettingsWindowOptions = { title :: WindowTitle, url :: Url, width :: Pixels, height :: Pixels, stylesheet :: Stylesheet }
+
+-- | A window for the application's settings, as macOS has them: hidden until `showWindow`, its
+-- | size fixed for Mark (`setFrame` still changes it), its close button the only one that works,
+-- | its title following its page's, its page and window clear: set the window's own ground with
+-- | a native binding (purescript-appkit's `useWindowBackground`). It doesn't count as open: closing it never quits the
+-- | application, and the application quits when its last other window closes.
+openSettingsWindow :: Application -> SettingsWindowOptions -> Effect Window
+openSettingsWindow application options = openSettingsWindowImpl application (un WindowTitle options.title) (un Url options.url) (un Pixels options.width) (un Pixels options.height) (un Stylesheet options.stylesheet)
+
+foreign import openSettingsWindowImpl :: Application -> String -> String -> Int -> Int -> String -> Effect Window
+
+-- | Shows the window in front of the others, the one keys go to.
+showWindow :: Window -> Effect Unit
+showWindow = showWindowImpl
+
+foreign import showWindowImpl :: Window -> Effect Unit
+
+-- | Closes the window, as its close button does.
+closeWindow :: Window -> Effect Unit
+closeWindow = closeWindowImpl
+
+foreign import closeWindowImpl :: Window -> Effect Unit
+
+-- | Moves and sizes the window: from the top left of the main screen, as `frameOf` tells it.
+setFrame :: Window -> Frame -> Effect Unit
+setFrame window placed = setFrameImpl window (un Pixels placed.x) (un Pixels placed.y) (un Pixels placed.width) (un Pixels placed.height)
+
+foreign import setFrameImpl :: Window -> Int -> Int -> Int -> Int -> Effect Unit
+
+-- | Calls back once the window closes, holding the lock Aff fibers share.
+whenClosed :: Window -> Effect Unit -> Effect Unit
+whenClosed = whenClosedImpl
+
+foreign import whenClosedImpl :: Window -> Effect Unit -> Effect Unit
