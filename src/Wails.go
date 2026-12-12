@@ -26,6 +26,8 @@ type app struct {
 	// appCommands go in the application menu, after About; fileCommands in File.
 	appCommands  []fileCommand
 	fileCommands []fileCommand
+	// viewCommands go at the top of View, above the standard ones.
+	viewCommands []fileCommand
 	// editCommands go at the end of Edit, after a line.
 	editCommands []CommandItem
 	// openWindows counts the windows openWindow opened and that aren't closed yet; when the
@@ -103,7 +105,7 @@ func (application_ *app) setMenu() {
 	}
 	file.AddRole(application.CloseWindow)
 	application_.addEditMenu(menu)
-	menu.AddRole(application.ViewMenu)
+	application_.addViewMenu(menu)
 	menu.AddRole(application.WindowMenu)
 	menu.AddRole(application.HelpMenu)
 	application_.wails.Menu.Set(menu)
@@ -164,6 +166,36 @@ func (application_ *app) addEditMenu(menu *application.Menu) {
 	for _, command := range application_.editCommands {
 		command.show(edit.Add(command.label).SetAccelerator(command.shortcut))
 	}
+}
+
+// addViewMenu is the platform's View menu, as Wails has it, with the application's own commands
+// at the top, above a line.
+func (application_ *app) addViewMenu(menu *application.Menu) {
+	if len(application_.viewCommands) == 0 {
+		menu.AddRole(application.ViewMenu)
+		return
+	}
+	view := menu.AddSubmenu("View")
+	for _, command := range application_.viewCommands {
+		chosen := command.whenChosen
+		view.Add(command.label).SetAccelerator(command.shortcut).OnClick(func(*application.Context) {
+			go eventloop.Turn(chosen)
+		})
+	}
+	view.AddSeparator()
+	view.AddRole(application.Reload)
+	view.AddRole(application.ForceReload)
+	view.AddSeparator()
+	view.AddRole(application.ResetZoom)
+	view.AddRole(application.ZoomIn)
+	view.AddRole(application.ZoomOut)
+	view.AddSeparator()
+	view.AddRole(application.ToggleFullscreen)
+}
+
+func AddViewCommandImpl(app Application, label string, shortcut string, whenChosen func()) {
+	app.viewCommands = append(app.viewCommands, fileCommand{label: label, shortcut: shortcut, whenChosen: whenChosen})
+	eventloop.Unlocked(app.setMenu)
 }
 
 func AddAppCommandImpl(app Application, label string, shortcut string, whenChosen func()) {

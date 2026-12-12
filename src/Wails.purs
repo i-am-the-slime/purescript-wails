@@ -70,6 +70,7 @@ module Wails
   , HiddenWindowOptions
   , openHiddenWindow
   , addAppCommand
+  , addViewCommand
   , EditMenuCommand
   , CommandItem
   , addEditCommand
@@ -522,6 +523,17 @@ addAppCommand :: Application -> MenuCommand -> Effect Unit -> Effect Unit
 addAppCommand application command whenChosen = addAppCommandImpl application (un MenuLabel command.label) (un Shortcut command.shortcut) whenChosen
 
 foreign import addAppCommandImpl :: Application -> String -> String -> Effect Unit -> Effect Unit
+
+-- | Adds a command to the View menu, after the ones added before and above the standard ones
+-- | (reload, zoom, full screen): a way of showing the window's content, say, with ⌘1.
+-- |
+-- |     addViewCommand application { label: MenuLabel "Draft", shortcut: Shortcut "CmdOrCtrl+1" } (log "draft")
+-- |
+-- | What it does runs holding the lock Aff fibers share, as a fiber's step would.
+addViewCommand :: Application -> MenuCommand -> Effect Unit -> Effect Unit
+addViewCommand application command whenChosen = addViewCommandImpl application (un MenuLabel command.label) (un Shortcut command.shortcut) whenChosen
+
+foreign import addViewCommandImpl :: Application -> String -> String -> Effect Unit -> Effect Unit
 
 -- | A command for the Edit menu, which can be greyed out from the start.
 type EditMenuCommand = { label :: MenuLabel, shortcut :: Shortcut, state :: ItemState }
