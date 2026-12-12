@@ -63,12 +63,17 @@ module Wails
   , ContextMenuData(..)
   , ContextMenuItem(..)
   , ItemState(..)
+  , Tooltip(..)
   , EditAction(..)
   , addContextMenu
   , copyText
   , HiddenWindowOptions
   , openHiddenWindow
   , addAppCommand
+  , EditMenuCommand
+  , CommandItem
+  , addEditCommand
+  , changeCommand
   , SettingsWindowOptions
   , openSettingsWindow
   , showWindow
@@ -426,10 +431,26 @@ derive instance Newtype ContextMenuData _
 derive newtype instance Eq ContextMenuData
 derive newtype instance Show ContextMenuData
 
--- | Whether a menu item can be chosen, or is greyed out.
-data ItemState = Enabled | Disabled
+-- | Whether a menu item can be chosen, or is greyed out; greyed out, it can say why when the
+-- | pointer rests on it.
+data ItemState = Enabled | Disabled | DisabledBecause Tooltip
 
 derive instance Eq ItemState
+
+-- | What a menu item says when the pointer rests on it, `Set ELEVENLABS_API_KEY`.
+newtype Tooltip = Tooltip String
+
+derive instance Newtype Tooltip _
+derive newtype instance Eq Tooltip
+derive newtype instance Show Tooltip
+
+-- | Whether the item can be chosen, and what it says when the pointer rests on it, as Wails.go
+-- | reads them.
+stateShown :: ItemState -> { enabled :: Boolean, tooltip :: String }
+stateShown = case _ of
+  Enabled -> { enabled: true, tooltip: "" }
+  Disabled -> { enabled: false, tooltip: "" }
+  DisabledBecause (Tooltip why) -> { enabled: false, tooltip: why }
 
 -- | The standard editing commands, as the Edit menu has them: they act on what has the focus in
 -- | the page (a field, an editor, the selection), as the platform does it.
@@ -452,7 +473,7 @@ addContextMenu :: Application -> ContextMenuName -> Array ContextMenuItem -> Eff
 addContextMenu application name items = do
   menu <- newContextMenuImpl
   for_ items case _ of
-    ContextCommand command -> addContextCommandImpl menu (un MenuLabel command.label) (maybe "" (un Shortcut) command.shortcut) (command.state == Enabled) (command.chosen <<< ContextMenuData)
+    ContextCommand command -> addContextCommandImpl menu (un MenuLabel command.label) (maybe "" (un Shortcut) command.shortcut) (stateShown command.state).enabled (stateShown command.state).tooltip (command.chosen <<< ContextMenuData)
     EditCommand action -> addEditCommandImpl menu (roleOf action)
     ContextSeparator -> addContextSeparatorImpl menu
   addContextMenuImpl application (un ContextMenuName name) menu
@@ -468,7 +489,7 @@ foreign import data ContextMenu :: Type
 
 foreign import newContextMenuImpl :: Effect ContextMenu
 
-foreign import addContextCommandImpl :: ContextMenu -> String -> String -> Boolean -> (String -> Effect Unit) -> Effect Unit
+foreign import addContextCommandImpl :: ContextMenu -> String -> String -> Boolean -> String -> (String -> Effect Unit) -> Effect Unit
 
 foreign import addEditCommandImpl :: ContextMenu -> Int -> Effect Unit
 
@@ -501,6 +522,33 @@ addAppCommand :: Application -> MenuCommand -> Effect Unit -> Effect Unit
 addAppCommand application command whenChosen = addAppCommandImpl application (un MenuLabel command.label) (un Shortcut command.shortcut) whenChosen
 
 foreign import addAppCommandImpl :: Application -> String -> String -> Effect Unit -> Effect Unit
+
+-- | A command for the Edit menu, which can be greyed out from the start.
+type EditMenuCommand = { label :: MenuLabel, shortcut :: Shortcut, state :: ItemState }
+
+-- | A command in a menu whose state can change later (`changeCommand`).
+foreign import data CommandItem :: Type
+
+-- | Adds a command at the end of the Edit menu, after a line below the standard ones. What it
+-- | does runs holding the lock Aff fibers share, as a fiber's step would; greyed out, it does
+-- | nothing, and its shortcut neither.
+-- |
+-- |     item <- addEditCommand application { label: MenuLabel "Read Aloud", shortcut: Shortcut "CmdOrCtrl+OptionOrAlt+R", state: Disabled } (log "read")
+-- |     changeCommand item Enabled
+addEditCommand :: Application -> EditMenuCommand -> Effect Unit -> Effect CommandItem
+addEditCommand application command whenChosen = addEditCommandItemImpl application (un MenuLabel command.label) (un Shortcut command.shortcut) shown.enabled shown.tooltip whenChosen
+  where
+  shown = stateShown command.state
+
+foreign import addEditCommandItemImpl :: Application -> String -> String -> Boolean -> String -> Effect Unit -> Effect CommandItem
+
+-- | Whether the command can be chosen from now on, and what it says when the pointer rests on it.
+changeCommand :: CommandItem -> ItemState -> Effect Unit
+changeCommand item state = changeCommandImpl item shown.enabled shown.tooltip
+  where
+  shown = stateShown state
+
+foreign import changeCommandImpl :: CommandItem -> Boolean -> String -> Effect Unit
 
 type SettingsWindowOptions = { title :: WindowTitle, url :: Url, width :: Pixels, height :: Pixels, stylesheet :: Stylesheet }
 

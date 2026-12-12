@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,8 @@ type app struct {
 	// appCommands go in the application menu, after About; fileCommands in File.
 	appCommands  []fileCommand
 	fileCommands []fileCommand
+	// editCommands go at the end of Edit, after a line.
+	editCommands []CommandItem
 	// openWindows counts the windows openWindow opened and that aren't closed yet; when the
 	// last one closes, the application quits.
 	openWindows atomic.Int32
@@ -99,7 +102,7 @@ func (application_ *app) setMenu() {
 		file.AddSeparator()
 	}
 	file.AddRole(application.CloseWindow)
-	menu.AddRole(application.EditMenu)
+	application_.addEditMenu(menu)
 	menu.AddRole(application.ViewMenu)
 	menu.AddRole(application.WindowMenu)
 	menu.AddRole(application.HelpMenu)
@@ -132,9 +135,89 @@ func (application_ *app) addAppMenu(menu *application.Menu) {
 	appMenu.AddRole(application.Quit)
 }
 
+// addEditMenu is the platform's Edit menu, as Wails has it (on macOS with Speech), with the
+// application's own commands at the end, after a line.
+func (application_ *app) addEditMenu(menu *application.Menu) {
+	if len(application_.editCommands) == 0 {
+		menu.AddRole(application.EditMenu)
+		return
+	}
+	edit := menu.AddSubmenu("Edit")
+	edit.AddRole(application.Undo)
+	edit.AddRole(application.Redo)
+	edit.AddSeparator()
+	edit.AddRole(application.Cut)
+	edit.AddRole(application.Copy)
+	edit.AddRole(application.Paste)
+	if runtime.GOOS == "darwin" {
+		edit.AddRole(application.PasteAndMatchStyle)
+		edit.AddRole(application.Delete)
+		edit.AddRole(application.SelectAll)
+		edit.AddSeparator()
+		edit.AddRole(application.SpeechMenu)
+	} else {
+		edit.AddRole(application.Delete)
+		edit.AddSeparator()
+		edit.AddRole(application.SelectAll)
+	}
+	edit.AddSeparator()
+	for _, command := range application_.editCommands {
+		command.show(edit.Add(command.label).SetAccelerator(command.shortcut))
+	}
+}
+
 func AddAppCommandImpl(app Application, label string, shortcut string, whenChosen func()) {
 	app.appCommands = append(app.appCommands, fileCommand{label: label, shortcut: shortcut, whenChosen: whenChosen})
 	eventloop.Unlocked(app.setMenu)
+}
+
+// CommandItem is a command of the Edit menu, its state kept here: the menu is made anew whenever a
+// command is added, and the item shown then takes it.
+type CommandItem = *editCommand
+
+type editCommand struct {
+	label      string
+	shortcut   string
+	whenChosen func()
+	lock       sync.Mutex
+	enabled    bool
+	tooltip    string
+	item       *application.MenuItem
+}
+
+// show makes the item the one the command is shown as, in its state; chosen while enabled, it
+// does what the command does.
+func (command *editCommand) show(item *application.MenuItem) {
+	command.lock.Lock()
+	command.item = item
+	item.SetEnabled(command.enabled).SetTooltip(command.tooltip)
+	command.lock.Unlock()
+	item.OnClick(func(*application.Context) {
+		command.lock.Lock()
+		enabled := command.enabled
+		command.lock.Unlock()
+		if enabled {
+			go eventloop.Turn(command.whenChosen)
+		}
+	})
+}
+
+func AddEditCommandItemImpl(app Application, label string, shortcut string, enabled bool, tooltip string, whenChosen func()) CommandItem {
+	command := &editCommand{label: label, shortcut: shortcut, whenChosen: whenChosen, enabled: enabled, tooltip: tooltip}
+	app.editCommands = append(app.editCommands, command)
+	eventloop.Unlocked(app.setMenu)
+	return command
+}
+
+func ChangeCommandImpl(command CommandItem, enabled bool, tooltip string) {
+	command.lock.Lock()
+	command.enabled = enabled
+	command.tooltip = tooltip
+	item := command.item
+	command.lock.Unlock()
+	if item != nil {
+		eventloop.Unlocked(func() { item.SetEnabled(enabled).SetTooltip(tooltip) })
+	}
 }
 
 func AddFileCommandImpl(app Application, label string, shortcut string, whenChosen func()) {
@@ -351,8 +434,8 @@ func NewContextMenuImpl() ContextMenu {
 	return &application.ContextMenu{Menu: application.NewMenu()}
 }
 
-func AddContextCommandImpl(menu ContextMenu, label string, shortcut string, enabled bool, chosen func(string)) {
-	item := menu.Add(label).SetEnabled(enabled)
+func AddContextCommandImpl(menu ContextMenu, label string, shortcut string, enabled bool, tooltip string, chosen func(string)) {
+	item := menu.Add(label).SetEnabled(enabled).SetTooltip(tooltip)
 	if shortcut != "" {
 		item.SetAccelerator(shortcut)
 	}
